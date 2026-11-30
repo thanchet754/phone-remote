@@ -97,6 +97,9 @@ app.commandLine.appendSwitch('disable-gpu-vsync');
 
 app.whenReady().then(createWindow);
 
+// Bảng Google Lens bên trái
+require('./lens').setup(() => win, ipcMain, send);
+
 let quitting = false;
 app.on('window-all-closed', async () => {
   if (quitting) return;
@@ -501,6 +504,15 @@ ipcMain.handle('audio', async (_e, on) => {
   if (on) { await openAudio(); return true; }
   closeAudio();
   return false;
+});
+
+// Quét chữ trên khung hình hiện tại rồi dịch
+ipcMain.handle('translate', async (_e, png, lang, to) => {
+  if (!/^[a-z_]+(\+[a-z_]+)*$/.test(lang || '') || !/^[a-zA-Z-]{2,7}$/.test(to || '')) throw new Error('Ngôn ngữ không hợp lệ');
+  const { scanAndTranslate } = require('./translate');
+  const cache = path.join(app.getPath('userData'), 'tessdata');
+  fs.mkdirSync(cache, { recursive: true });
+  return scanAndTranslate(png, lang, to, cache);
 });
 
 ipcMain.handle('clipboard', async () => clipboard.readText());

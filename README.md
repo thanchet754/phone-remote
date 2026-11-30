@@ -11,6 +11,8 @@ Xem và điều khiển điện thoại Android từ máy tính Windows qua cáp
 - Tắt màn hình điện thoại mà vẫn điều khiển được; chạm vào màn hình thật thì sáng lại.
 - Clipboard hai chiều cho chữ và ảnh.
 - Tự kết nối khi cắm cáp; chỉnh được độ phân giải, FPS, bitrate.
+- Quét & dịch màn hình (F2): nhận dạng chữ trên màn hình điện thoại và hiện bản dịch đè đúng vào ô chữ gốc.
+- Tab Google Lens bên trái: gửi cả màn hình hoặc một vùng (F3) lên Google Lens, kết quả hiện ngay trong app.
 
 ## Cài đặt
 
@@ -18,8 +20,8 @@ Tải file ở mục [Releases](../../releases):
 
 | File | Dùng để |
 | --- | --- |
-| `PhoneRemote-Setup-1.0.0.exe` | Cài app lên PC |
-| `PhoneRemote-Portable-1.0.0.exe` | Chạy thẳng trên PC, không cần cài |
+| `PhoneRemote-Setup-1.2.0.exe` | Cài app lên PC |
+| `PhoneRemote-Portable-1.2.0.exe` | Chạy thẳng trên PC, không cần cài |
 | `PhoneRemote.apk` | App trên điện thoại (chỉ cần khi muốn cài tay) |
 
 Các bước:
@@ -40,6 +42,7 @@ App PC đã kèm sẵn `adb`, không cần cài Android SDK.
 
 ## Lưu ý
 
+- Quét & dịch gửi phần chữ đã nhận dạng lên Google Translate; tab Lens gửi ảnh vùng được chọn lên Google. Cả hai chỉ chạy khi bạn bấm và cần có mạng.
 - File `.exe` chưa ký số nên Windows SmartScreen có thể cảnh báo: chọn **More info → Run anyway**.
 - APK ký bằng khóa debug, cài ngoài cửa hàng nên điện thoại sẽ hỏi xác nhận.
 - Để đạt 120 FPS trên máy vivo, app tạm ép màn hình chạy 120 Hz khi đang kết nối và trả lại cài đặt cũ khi ngắt.

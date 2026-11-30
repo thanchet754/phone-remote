@@ -427,3 +427,279 @@ setInterval(autoConnectTick, 3000);
 
 setState(false);
 refreshDevices().then(autoConnectTick);
+
+
+// ---------------- Quét & dịch màn hình ----------------
+const trLayer = $('trLayer');
+let trBusy = false;
+let trShown = false;
+
+try {
+  const saved = JSON.parse(localStorage.getItem('translateSettings') || '{}');
+  if (saved.from) $('trFrom').value = saved.from;
+  if (saved.to) $('trTo').value = saved.to;
+} catch (e) {}
+['trFrom', 'trTo'].forEach(id => $(id).addEventListener('change', () => {
+  try { localStorage.setItem('translateSettings', JSON.stringify({ from: $('trFrom').value, to: $('trTo').value })); } catch (e) {}
+}));
+
+function clearTranslation() {
+  trShown = false;
+  trLayer.style.display = 'none';
+  trLayer.textContent = '';
+}
+
+// Lấy màu nền và màu chữ của một ô từ ảnh chụp, để ô dịch trông như chữ gốc được thay tại chỗ
+function boxColors(g, x, y, w, h) {
+  x = Math.max(0, Math.floor(x)); y = Math.max(0, Math.floor(y));
+  w = Math.max(1, Math.min(g.canvas.width - x, Math.ceil(w)));
+  h = Math.max(1, Math.min(g.canvas.height - y, Math.ceil(h)));
+  const d = g.getImageData(x, y, w, h).data;
+  // Nền = màu xuất hiện nhiều nhất (gom theo bước 16)
+  const bins = new Map();
+  for (let i = 0; i < d.length; i += 4) {
+    const key = (d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | (d[i + 2] >> 4);
+    let b = bins.get(key);
+    if (!b) { b = [0, 0, 0, 0]; bins.set(key, b); }
+    b[0]++; b[1] += d[i]; b[2] += d[i + 1]; b[3] += d[i + 2];
+  }
+  let best = null;
+  for (const b of bins.values()) if (!best || b[0] > best[0]) best = b;
+  const bg = [best[1] / best[0], best[2] / best[0], best[3] / best[0]];
+  // Chữ = trung bình các điểm khác nền nhiều nhất
+  let maxD = 0;
+  const dist = new Float32Array(d.length / 4);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+    const v = Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]);
+    dist[j] = v; if (v > maxD) maxD = v;
+  }
+  let fg = null;
+  if (maxD > 90) {
+    let n = 0, r = 0, gg = 0, b = 0;
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+      if (dist[j] >= maxD * 0.75) { n++; r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+    }
+    fg = [r / n, gg / n, b / n];
+  }
+  const lum = (c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+  if (!fg || Math.abs(lum(fg) - lum(bg)) < 70) fg = lum(bg) > 140 ? [17, 24, 39] : [248, 250, 252];
+  const css = (c) => 'rgb(' + c.map(v => Math.round(v)).join(',') + ')';
+  return { bg: css(bg), fg: css(fg) };
+}
+
+function showTranslation(items, snap) {
+  const g = snap.getContext('2d', { willReadFrequently: true });
+  const r = canvas.getBoundingClientRect();
+  const p = $('stage').getBoundingClientRect();
+  trLayer.textContent = '';
+  trLayer.style.left = (r.left - p.left) + 'px';
+  trLayer.style.top = (r.top - p.top) + 'px';
+  trLayer.style.width = r.width + 'px';
+  trLayer.style.height = r.height + 'px';
+  trLayer.style.display = 'block';
+  const k = r.width / snap.width;
+  const PAD = 2;
+  // Ô trên màn hình (đã đổi sang toạ độ hiển thị)
+  const boxes = items.map(it => ({ it, x: it.x * k - PAD, y: it.y * k - PAD, w: it.w * k + PAD * 2, h: it.h * k + PAD * 2 }));
+  for (const b of boxes) {
+    const it = b.it;
+    const col = boxColors(g, it.x - 2, it.y - 2, it.w + 4, it.h + 4);
+    const d = document.createElement('div');
+    const span = document.createElement('span');
+    span.textContent = it.tr;
+    d.appendChild(span);
+    d.style.left = b.x + 'px';
+    d.style.top = b.y + 'px';
+    d.style.minWidth = b.w + 'px';
+    d.style.maxWidth = b.w + 'px';
+    d.style.height = b.h + 'px';
+    d.style.background = col.bg;
+    d.style.color = col.fg;
+    trLayer.appendChild(d);
+    const fits = () => span.offsetHeight <= b.h + 0.5 && span.scrollWidth <= span.clientWidth + 1 && d.offsetWidth <= parseFloat(d.style.maxWidth) + 0.5;
+    const shrink = (from, to) => {
+      for (let fs = from; fs >= to; fs -= 0.5) { d.style.fontSize = fs + 'px'; if (fits()) return true; }
+      return false;
+    };
+    const start = Math.min(26, it.lineH * k * 0.86);
+    // 1) Giữ đúng ô gốc, thu chữ vừa phải
+    const single = it.lines === 1;
+    if (single) span.style.whiteSpace = 'nowrap';     // chữ gốc một dòng thì ưu tiên giữ một dòng
+    if (shrink(start, Math.max(9, start * (single ? 0.8 : 0.62)))) continue;
+    // 2) Vẫn chật: nới ô sang phải tới ô kế bên hoặc mép màn hình, không đè lên ô khác
+    let right = r.width - 3;
+    for (const o of boxes) {
+      if (o !== b && o.x > b.x && o.y < b.y + b.h && o.y + o.h > b.y) right = Math.min(right, o.x - 3);
+    }
+    if (right - b.x > b.w) d.style.maxWidth = (right - b.x) + 'px';
+    let done = shrink(start, Math.max(9, start * 0.7));
+    // Vẫn không vừa một dòng: cho xuống dòng trong ô và thu chữ tiếp
+    if (!done) { span.style.whiteSpace = 'normal'; done = shrink(start, 8); }
+    b.w = d.offsetWidth;      // ô chỉ rộng vừa đủ chữ
+    if (done) continue;
+    // 3) Hết chỗ: giữ cỡ nhỏ nhất, phần thừa bị cắt trong ô
+    d.style.fontSize = '8px';
+    d.style.alignItems = 'flex-start';
+  }
+  trShown = true;
+}
+
+async function scanTranslate() {
+  if (trBusy) return;
+  if (trShown) { clearTranslation(); return; }
+  if (!connected || canvas.width < 16) { setMsg('Chưa có hình để quét.'); return; }
+  trBusy = true;
+  $('trBtn').textContent = 'Đang quét…';
+  setMsg('Đang quét chữ và dịch… (lần đầu của mỗi ngôn ngữ phải tải dữ liệu nhận dạng, hơi lâu)', false);
+  try {
+    // Chụp khung hình hiện tại; thu nhỏ bớt nếu quá lớn để quét nhanh hơn
+    const scale = Math.min(1, 2800 / Math.max(canvas.width, canvas.height));
+    const snap = document.createElement('canvas');
+    snap.width = Math.round(canvas.width * scale);
+    snap.height = Math.round(canvas.height * scale);
+    snap.getContext('2d').drawImage(canvas, 0, 0, snap.width, snap.height);
+    const blob = await new Promise(res => snap.toBlob(res, 'image/png'));
+    const png = new Uint8Array(await blob.arrayBuffer());
+    const items = await window.remote.translate(png, $('trFrom').value, $('trTo').value);
+    if (!items.length) { setMsg('Không thấy chữ nào cần dịch.'); }
+    else { showTranslation(items, snap); setMsg('Đã dịch ' + items.length + ' ô chữ. F2 hoặc Esc để tắt.', false); }
+  } catch (e) {
+    setMsg('Không quét/dịch được: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+  } finally {
+    trBusy = false;
+    $('trBtn').textContent = 'Quét & dịch (F2)';
+    canvas.focus();
+  }
+}
+
+$('trBtn').addEventListener('click', scanTranslate);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'F2') { e.preventDefault(); e.stopPropagation(); scanTranslate(); }
+  else if (e.key === 'Escape' && trShown) { e.preventDefault(); e.stopPropagation(); clearTranslation(); }
+}, true);
+// Màn hình đổi nội dung thì bản dịch hết đúng → tắt khi người dùng thao tác
+canvas.addEventListener('pointerdown', () => { if (trShown) clearTranslation(); }, true);
+canvas.addEventListener('wheel', () => { if (trShown) clearTranslation(); }, { capture: true, passive: true });
+window.addEventListener('resize', () => { if (trShown) clearTranslation(); });
+
+
+// ---------------- Google Lens (bảng bên trái) ----------------
+const lensPanel = $('lensPanel');
+const lensHost = $('lensHost');
+const pickLayer = $('pickLayer');
+const pickRect = $('pickRect');
+let lensOpen = false;
+let lensScanned = false;
+let picking = false;
+
+function reportLensBounds() {
+  if (!lensOpen) { window.remote.lensBounds(null); return; }
+  const r = lensHost.getBoundingClientRect();
+  window.remote.lensBounds({ x: r.left, y: r.top, width: r.width, height: r.height });
+}
+
+async function setLensOpen(open) {
+  if (open === lensOpen) return;
+  lensOpen = open;
+  if (!open) stopPicking();
+  if (trShown) clearTranslation();
+  $('lensTab').classList.toggle('on', open);
+  lensPanel.style.display = open ? 'flex' : 'none';
+  await window.remote.lensOpen(open);
+  reportLensBounds();
+}
+new ResizeObserver(reportLensBounds).observe(lensHost);
+window.addEventListener('resize', reportLensBounds);
+
+// Chụp khung hình hiện tại (cả màn hình hoặc một vùng, toạ độ theo điểm ảnh của hình) → PNG
+async function grabPng(x, y, w, h) {
+  const snap = document.createElement('canvas');
+  snap.width = Math.round(w);
+  snap.height = Math.round(h);
+  snap.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, snap.width, snap.height);
+  const blob = await new Promise(res => snap.toBlob(res, 'image/png'));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function lensScan(x, y, w, h) {
+  if (!connected || canvas.width < 16) { setMsg('Chưa có hình để quét.'); return; }
+  await setLensOpen(true);
+  try {
+    const png = await grabPng(x, y, w, h);
+    lensScanned = true;
+    $('lensEmpty').textContent = 'Đang gửi ảnh lên Google Lens…';
+    await window.remote.lensScan(png);
+    setMsg('Đã gửi ảnh lên Google Lens.', false);
+  } catch (e) {
+    setMsg('Không quét được bằng Lens: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+  }
+}
+
+// Chọn vùng: kéo chuột trên màn hình điện thoại (lúc này không gửi chạm xuống điện thoại)
+function startPicking() {
+  if (!connected || canvas.width < 16) { setMsg('Chưa có hình để quét.'); return; }
+  if (trShown) clearTranslation();
+  const r = canvas.getBoundingClientRect();
+  const p = $('stage').getBoundingClientRect();
+  pickLayer.style.left = (r.left - p.left) + 'px';
+  pickLayer.style.top = (r.top - p.top) + 'px';
+  pickLayer.style.width = r.width + 'px';
+  pickLayer.style.height = r.height + 'px';
+  pickLayer.style.display = 'block';
+  pickRect.style.display = 'none';
+  picking = true;
+  $('lensPick').classList.add('on');
+  setMsg('Kéo chuột trên màn hình điện thoại để chọn vùng cần quét. Esc để huỷ.', false);
+}
+function stopPicking() {
+  picking = false;
+  pickLayer.style.display = 'none';
+  $('lensPick').classList.remove('on');
+}
+
+let pickStart = null;
+function pickPos(e) {
+  const r = pickLayer.getBoundingClientRect();
+  return { x: Math.max(0, Math.min(r.width, e.clientX - r.left)), y: Math.max(0, Math.min(r.height, e.clientY - r.top)), W: r.width, H: r.height };
+}
+pickLayer.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  pickStart = pickPos(e);
+  pickLayer.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+pickLayer.addEventListener('pointermove', (e) => {
+  if (!pickStart) return;
+  const q = pickPos(e);
+  pickRect.style.display = 'block';
+  pickRect.style.left = Math.min(pickStart.x, q.x) + 'px';
+  pickRect.style.top = Math.min(pickStart.y, q.y) + 'px';
+  pickRect.style.width = Math.abs(q.x - pickStart.x) + 'px';
+  pickRect.style.height = Math.abs(q.y - pickStart.y) + 'px';
+});
+pickLayer.addEventListener('pointerup', (e) => {
+  if (!pickStart) return;
+  const a = pickStart, q = pickPos(e);
+  pickStart = null;
+  stopPicking();
+  const kx = canvas.width / q.W, ky = canvas.height / q.H;
+  const w = Math.abs(q.x - a.x) * kx, h = Math.abs(q.y - a.y) * ky;
+  if (w < 24 || h < 24) { setMsg('Vùng chọn quá nhỏ, hãy kéo rộng hơn.'); return; }
+  lensScan(Math.min(a.x, q.x) * kx, Math.min(a.y, q.y) * ky, w, h);
+});
+pickLayer.addEventListener('pointercancel', () => { pickStart = null; stopPicking(); });
+pickLayer.addEventListener('contextmenu', (e) => { e.preventDefault(); pickStart = null; stopPicking(); });
+
+$('lensTab').addEventListener('click', () => setLensOpen(!lensOpen));
+$('lensClose').addEventListener('click', () => setLensOpen(false));
+$('lensAll').addEventListener('click', () => { stopPicking(); lensScan(0, 0, canvas.width, canvas.height); });
+$('lensPick').addEventListener('click', () => { if (picking) stopPicking(); else startPicking(); });
+$('lensBack').addEventListener('click', () => window.remote.lensBack());
+window.remote.on('lensState', (s) => {
+  $('lensBack').disabled = !s.canBack;
+  $('lensLoad').style.visibility = s.loading ? 'visible' : 'hidden';
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && picking) { e.preventDefault(); e.stopPropagation(); pickStart = null; stopPicking(); }
+  else if (e.key === 'F3') { e.preventDefault(); e.stopPropagation(); setLensOpen(true).then(startPicking); }
+}, true);

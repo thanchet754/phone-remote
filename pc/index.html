@@ -16,6 +16,7 @@
   #screen { max-width:100%; max-height:100%; background:#000; border-radius:12px; border:1px solid var(--line); outline:none; touch-action:none; cursor:crosshair; }
   #empty { position:absolute; top:40%; color:var(--muted); text-align:center; max-width:340px; pointer-events:none; }
   #side { width:230px; background:var(--card); border-left:1px solid var(--line); padding:12px; display:flex; flex-direction:column; gap:10px; overflow:auto; }
+  #side > * { flex:none; }
   h1 { font-size:15px; margin:0; }
   select, button { width:100%; background:#334155; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 6px; font:inherit; cursor:pointer; }
   button:hover { background:#475569; }
@@ -30,11 +31,42 @@
   .settings .stitle { font-weight:600; }
   .settings label { font-size:11.5px; color:var(--muted); display:flex; flex-direction:column; gap:3px; }
   .settings select { padding:5px 6px; }
+  #lensBar { width:40px; background:var(--card); border-right:1px solid var(--line); display:flex; flex-direction:column; align-items:center; padding:8px 0; gap:8px; }
+  #lensTab { width:32px; padding:10px 0; writing-mode:vertical-rl; font-weight:600; letter-spacing:.5px; border-radius:8px; }
+  #lensTab.on, #lensPick.on { background:var(--accent); border-color:var(--accent); }
+  #lensPanel { width:440px; flex:none; display:none; flex-direction:column; background:var(--card); border-right:1px solid var(--line); }
+  #lensHead { display:flex; gap:6px; padding:8px; align-items:center; border-bottom:1px solid var(--line); }
+  #lensHead button { width:auto; padding:6px 10px; white-space:nowrap; }
+  #lensHead button:disabled { opacity:.4; cursor:default; }
+  #lensHead .grow { flex:1; }
+  #lensLoad { font-size:11.5px; color:var(--muted); visibility:hidden; }
+  #lensHost { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; padding:24px; text-align:center; color:var(--muted); background:#0b1220; }
+  #pickLayer { position:absolute; display:none; cursor:crosshair; border-radius:12px; overflow:hidden; background:rgba(15,23,42,.25); touch-action:none; }
+  #pickRect { position:absolute; display:none; border:2px solid #60a5fa; background:rgba(96,165,250,.18); box-shadow:0 0 0 9999px rgba(15,23,42,.35); }
+  #trLayer { position:absolute; pointer-events:none; overflow:hidden; border-radius:12px; display:none; }
+  #trLayer div { position:absolute; box-sizing:border-box; display:flex; align-items:center; overflow:hidden; padding:0 2px; border-radius:2px; line-height:1.12; font-weight:500; white-space:normal; overflow-wrap:break-word; }
+  #trLayer span { display:block; min-width:0; max-width:100%; }
 </style>
 </head>
 <body>
+  <div id="lensBar">
+    <button id="lensTab" title="Mở/đóng bảng Google Lens">Lens</button>
+  </div>
+  <div id="lensPanel">
+    <div id="lensHead">
+      <button id="lensBack" title="Quay lại trang trước" disabled>◀</button>
+      <button id="lensAll" class="primary" title="Gửi cả màn hình điện thoại lên Google Lens">Quét cả màn hình</button>
+      <button id="lensPick" title="Kéo chuột chọn một vùng trên màn hình điện thoại (F3)">Chọn vùng (F3)</button>
+      <span id="lensLoad">Đang tải…</span>
+      <span class="grow"></span>
+      <button id="lensClose" title="Đóng bảng">✕</button>
+    </div>
+    <div id="lensHost"><div id="lensEmpty">Bấm <b>Quét cả màn hình</b> hoặc <b>Chọn vùng</b> để tìm bằng Google Lens: tìm sản phẩm giống hình, nhận diện vật thể, sao chép hoặc dịch chữ trong ảnh.</div></div>
+  </div>
   <div id="stage">
     <div id="view"><canvas id="screen" tabindex="0" width="2" height="2"></canvas></div>
+    <div id="trLayer"></div>
+    <div id="pickLayer"><div id="pickRect"></div></div>
     <div id="nav">
       <button data-key="recents" title="Đa nhiệm">▣ Đa nhiệm</button>
       <button data-key="home" title="Home">● Home</button>
@@ -103,6 +135,27 @@
         </select>
       </label>
     </div>
+    <div class="settings">
+      <div class="stitle">Quét &amp; dịch màn hình</div>
+      <label>Chữ trên màn hình là
+        <select id="trFrom">
+          <option value="chi_sim+eng">Trung (giản thể) + Anh</option>
+          <option value="chi_tra+eng">Trung (phồn thể) + Anh</option>
+          <option value="eng">Anh</option>
+          <option value="jpn+eng">Nhật + Anh</option>
+          <option value="kor+eng">Hàn + Anh</option>
+          <option value="vie">Việt</option>
+        </select>
+      </label>
+      <label>Dịch sang
+        <select id="trTo">
+          <option value="vi">Tiếng Việt</option>
+          <option value="en">Tiếng Anh</option>
+          <option value="zh-CN">Tiếng Trung</option>
+        </select>
+      </label>
+      <button id="trBtn" class="primary" title="Phím tắt: F2">Quét &amp; dịch (F2)</button>
+    </div>
     <div id="msg"></div>
     <div class="hint" id="hint">
       • Chuột trái: chạm, giữ, kéo, vuốt theo tay.<br>
@@ -110,6 +163,8 @@
       • Bấm vào màn hình rồi gõ phím để nhập chữ (có dấu được). Enter, Backspace dùng được.<br>
       • Clipboard đồng bộ hai chiều: copy/cut chữ hoặc ảnh ở bên nào thì bên kia dán được.<br>
       • Ctrl+C / Ctrl+X / Ctrl+V trong khung màn hình = Copy / Cut / Dán trên điện thoại.<br>
+      • Tab Lens bên trái: gửi cả màn hình hoặc một vùng (F3) lên Google Lens để tìm kiếm, kết quả hiện ngay trong bảng.<br>
+      • F2: quét chữ trên màn hình và dịch, bản dịch hiện đè lên chữ gốc. Bấm F2 lần nữa, Esc hoặc chạm vào màn hình để tắt.<br>
       • "Tắt màn hình ĐT": màn hình điện thoại tối để tiết kiệm pin, PC vẫn xem và điều khiển. Đừng bấm nút nguồn trên máy khi đang dùng chế độ này.
     </div>
   </div>
